@@ -1,0 +1,1180 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Control de Turnos · Taquería El Muñeco</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            brand: {
+              50: '#fff7ed',
+              100: '#ffedd5',
+              200: '#fed7aa',
+              500: '#f97316',
+              600: '#ea580c',
+              700: '#c2410c',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .shift-cell {
+      transition: transform 0.08s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+      user-select: none;
+    }
+    .shift-cell:active {
+      transform: scale(0.92);
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in {
+      animation: fadeIn 0.18s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col pb-24 md:pb-10">
+
+  <!-- Header & Desktop Navigation -->
+  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 shadow-xs">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex items-center justify-between h-16">
+        <!-- Brand -->
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500 to-orange-600 flex items-center justify-center text-white text-xl shadow-sm shrink-0">
+            🌮
+          </div>
+          <div class="min-w-0">
+            <h1 id="header-brand-name" class="text-sm sm:text-base font-extrabold text-slate-900 truncate">
+              Taquería El Muñeco
+            </h1>
+            <p class="text-[11px] sm:text-xs text-slate-500 flex items-center gap-1.5">
+              <span class="inline-block w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+              <span class="truncate">Guardado automáticamente en este dispositivo</span>
+            </p>
+          </div>
+        </div>
+
+        <!-- Desktop Tabs -->
+        <nav id="desktop-nav" class="hidden md:flex items-center gap-1" aria-label="Navegación principal"></nav>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+    <div id="app-content" class="animate-fade-in"></div>
+  </main>
+
+  <!-- Mobile Fixed Bottom Navigation -->
+  <nav class="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-slate-200 shadow-[0_-2px_10px_rgba(15,23,42,0.06)]">
+    <div id="mobile-nav" class="grid grid-cols-6 h-16"></div>
+  </nav>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed top-20 right-4 left-4 sm:left-auto sm:w-80 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Modal Backdrop -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div id="modal-content" class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[90vh] overflow-y-auto animate-fade-in"></div>
+  </div>
+
+  <!-- Hidden file input for JSON import -->
+  <input type="file" id="json-import-input" accept=".json,application/json" class="hidden" />
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // CONSTANTS & CONFIGURATION
+      // =========================================================================
+      var STORAGE_KEY = 'taqueria_el_muneco_v2';
+      var SHIFT_CYCLE = ['', 'M', 'T', 'MT', 'D'];
+      var DAY_KEYS = ['d0', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6'];
+      var SHORT_DAYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+      var FULL_DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+      var ROLES = ['Taquero', 'Parrillero', 'Mesero', 'Mesera', 'Ayudante', 'Cajero', 'Cajera', 'Lavaloza'];
+
+      var SHIFT_STYLES = {
+        '':   { label: '—',  name: 'Sin asignar', bg: 'bg-white',      text: 'text-slate-300',  border: 'border-dashed border-slate-300' },
+        'M':  { label: 'M',  name: 'Mañana',      bg: 'bg-sky-100',    text: 'text-sky-800',    border: 'border-sky-300' },
+        'T':  { label: 'T',  name: 'Tarde',       bg: 'bg-amber-100',  text: 'text-amber-800',  border: 'border-amber-300' },
+        'MT': { label: 'MT', name: 'Doblete',     bg: 'bg-orange-200', text: 'text-orange-950', border: 'border-orange-400' },
+        'D':  { label: 'D',  name: 'Descanso',    bg: 'bg-slate-200',  text: 'text-slate-700',  border: 'border-slate-300' }
+      };
+
+      var TABS = [
+        { id: 'panel',       label: 'Panel',       icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>' },
+        { id: 'turnos',      label: 'Turnos',      icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>' },
+        { id: 'historial',   label: 'Historial',   icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>' },
+        { id: 'equipo',      label: 'Equipo',      icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>' },
+        { id: 'solicitudes', label: 'Solicitudes', icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>' },
+        { id: 'ajustes',     label: 'Ajustes',     icon: '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>' }
+      ];
+
+      // =========================================================================
+      // DATE & FORMAT HELPERS
+      // =========================================================================
+      function pad2(n) {
+        return String(n).padStart(2, '0');
+      }
+
+      function toIsoDate(dateObj) {
+        return dateObj.getFullYear() + '-' + pad2(dateObj.getMonth() + 1) + '-' + pad2(dateObj.getDate());
+      }
+
+      function parseIsoDate(iso) {
+        if (!iso || typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+          return new Date();
+        }
+        var parts = iso.split('-').map(Number);
+        return new Date(parts[0], parts[1] - 1, parts[2]);
+      }
+
+      function getDefaultMondayIso() {
+        var now = new Date();
+        var day = now.getDay();
+        var diff = (day === 0 ? -6 : 1) - day;
+        var mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff);
+        return toIsoDate(mon);
+      }
+
+      function getWeekDays(startIso) {
+        var base = parseIsoDate(startIso);
+        var list = [];
+        for (var i = 0; i < 7; i++) {
+          var dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
+          var sDay = SHORT_DAYS[dt.getDay()];
+          var fDay = FULL_DAYS[dt.getDay()];
+          var dd = pad2(dt.getDate());
+          var mm = pad2(dt.getMonth() + 1);
+          list.push({
+            key: DAY_KEYS[i],
+            shortDay: sDay,
+            fullDay: fDay,
+            dateLabel: dd + '/' + mm,
+            shortLabel: sDay + ' ' + dd + '/' + mm,
+            fullLabel: fDay + ' ' + dd + '/' + mm
+          });
+        }
+        return list;
+      }
+
+      function formatWeekRange(startIso) {
+        var base = parseIsoDate(startIso);
+        var end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 6);
+        try {
+          var opts = { day: 'numeric', month: 'short' };
+          return base.toLocaleDateString('es-MX', opts) + ' – ' + end.toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' });
+        } catch (e) {
+          return toIsoDate(base) + ' – ' + toIsoDate(end);
+        }
+      }
+
+      function formatMXN(value) {
+        var num = Number(value) || 0;
+        try {
+          return new Intl.NumberFormat('es-MX', {
+            style: 'currency',
+            currency: 'MXN',
+            minimumFractionDigits: 2
+          }).format(num);
+        } catch (e) {
+          return '$' + num.toFixed(2);
+        }
+      }
+
+      function escapeHtml(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function generateId(prefix) {
+        return (prefix || 'id') + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+      }
+
+      // =========================================================================
+      // DEFAULT SEED & SAFE STORAGE
+      // =========================================================================
+      function createSeedState() {
+        var startIso = getDefaultMondayIso();
+        return {
+          activeTab: 'turnos',
+          weekStartDate: startIso,
+          settings: {
+            businessName: 'Taquería El Muñeco',
+            payM: 1,
+            payT: 1,
+            payMT: 2,
+            payrollNote: 'Cálculo base: pago por turno × multiplicador (M=1x, T=1x, MT=2x).'
+          },
+          employees: [
+            { id: 'emp_juan',  name: 'Juan',  role: 'Taquero',    payPerShift: 350, active: true },
+            { id: 'emp_maria', name: 'María', role: 'Mesera',     payPerShift: 280, active: true },
+            { id: 'emp_luis',  name: 'Luis',  role: 'Parrillero', payPerShift: 320, active: true },
+            { id: 'emp_ana',   name: 'Ana',   role: 'Ayudante',   payPerShift: 260, active: true }
+          ],
+          shifts: {
+            emp_juan:  { d0: 'M',  d1: 'T', d2: 'D', d3: 'M', d4: 'MT', d5: 'MT', d6: 'T' },
+            emp_maria: { d0: 'D',  d1: 'M', d2: 'M', d3: 'T', d4: 'T',  d5: 'MT', d6: 'T' },
+            // Luis has 3 dobletes (MT) and 0 descansos (D) to showcase smart alerts
+            emp_luis:  { d0: 'T',  d1: 'T', d2: 'T', d3: 'T', d4: 'MT', d5: 'MT', d6: 'MT' },
+            emp_ana:   { d0: 'D',  d1: 'T', d2: 'T', d3: 'M', d4: 'T',  d5: 'MT', d6: 'M' }
+          },
+          history: [
+            {
+              id: 'hist_demo_1',
+              weekStartDate: '2026-12-07',
+              weekRange: '7 dic – 13 dic 2026',
+              archivedAt: '2026-12-14T10:00:00.000Z',
+              totalShifts: 28,
+              totalPayroll: 9840,
+              counts: { M: 8, T: 10, MT: 5, D: 5 },
+              employeeCount: 4,
+              shifts: {
+                emp_juan:  { d0: 'MT', d1: 'M', d2: 'D', d3: 'T', d4: 'MT', d5: 'M',  d6: 'T' },
+                emp_maria: { d0: 'M',  d1: 'D', d2: 'M', d3: 'M', d4: 'T',  d5: 'T',  d6: 'T' },
+                emp_luis:  { d0: 'T',  d1: 'T', d2: 'M', d3: 'D', d4: 'T',  d5: 'MT', d6: 'MT' },
+                emp_ana:   { d0: 'D',  d1: 'T', d2: 'T', d3: 'M', d4: 'T',  d5: 'MT', d6: 'M' }
+              }
+            }
+          ],
+          requests: [
+            {
+              id: 'req_demo_1',
+              employeeId: 'emp_maria',
+              employeeName: 'María',
+              day: 'Sábado',
+              reason: 'Cita médica por la mañana, pide cambiar a solo Tarde.',
+              status: 'Pendiente',
+              createdAt: new Date().toISOString()
+            }
+          ]
+        };
+      }
+
+      function normalizeState(raw) {
+        var seed = createSeedState();
+        if (!raw || typeof raw !== 'object') return seed;
+        var merged = {
+          activeTab: typeof raw.activeTab === 'string' ? raw.activeTab : seed.activeTab,
+          weekStartDate: (typeof raw.weekStartDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.weekStartDate))
+            ? raw.weekStartDate
+            : seed.weekStartDate,
+          settings: {
+            businessName: (raw.settings && raw.settings.businessName) ? String(raw.settings.businessName) : seed.settings.businessName,
+            payM: (raw.settings && Number(raw.settings.payM) > 0) ? Number(raw.settings.payM) : 1,
+            payT: (raw.settings && Number(raw.settings.payT) > 0) ? Number(raw.settings.payT) : 1,
+            payMT: (raw.settings && Number(raw.settings.payMT) > 0) ? Number(raw.settings.payMT) : 2,
+            payrollNote: (raw.settings && raw.settings.payrollNote) ? String(raw.settings.payrollNote) : seed.settings.payrollNote
+          },
+          employees: Array.isArray(raw.employees) ? raw.employees : seed.employees,
+          shifts: (raw.shifts && typeof raw.shifts === 'object') ? raw.shifts : seed.shifts,
+          history: Array.isArray(raw.history) ? raw.history : seed.history,
+          requests: Array.isArray(raw.requests) ? raw.requests : seed.requests
+        };
+        return merged;
+      }
+
+      function loadState() {
+        try {
+          var saved = localStorage.getItem(STORAGE_KEY);
+          if (!saved) return createSeedState();
+          var parsed = JSON.parse(saved);
+          return normalizeState(parsed);
+        } catch (err) {
+          console.warn('No se pudo leer localStorage, usando datos iniciales:', err);
+          return createSeedState();
+        }
+      }
+
+      var state = loadState();
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (err) {
+          console.warn('Error guardando en localStorage:', err);
+        }
+      }
+
+      // =========================================================================
+      // CALCULATIONS
+      // =========================================================================
+      function getEmployeeStats(emp) {
+        var empShifts = state.shifts[emp.id] || {};
+        var M = 0, T = 0, MT = 0, D = 0;
+        for (var i = 0; i < DAY_KEYS.length; i++) {
+          var code = empShifts[DAY_KEYS[i]] || '';
+          if (code === 'M') M++;
+          else if (code === 'T') T++;
+          else if (code === 'MT') MT++;
+          else if (code === 'D') D++;
+        }
+        var workedDays = M + T + MT;
+        var payRate = Number(emp.payPerShift) || 0;
+        var payroll =
+          (M * payRate * Number(state.settings.payM || 1)) +
+          (T * payRate * Number(state.settings.payT || 1)) +
+          (MT * payRate * Number(state.settings.payMT || 2));
+
+        var alertTooManyDoubles = MT >= 3;
+        var alertNoRest = D === 0 && workedDays > 0;
+        return { M: M, T: T, MT: MT, D: D, workedDays: workedDays, payroll: payroll, alertTooManyDoubles: alertTooManyDoubles, alertNoRest: alertNoRest };
+      }
+
+      function getWeeklySummary() {
+        var totalM = 0, totalT = 0, totalMT = 0, totalD = 0, totalPayroll = 0;
+        var alerts = [];
+        var activeEmployees = state.employees.filter(function (e) { return e.active !== false; });
+
+        activeEmployees.forEach(function (emp) {
+          var st = getEmployeeStats(emp);
+          totalM += st.M;
+          totalT += st.T;
+          totalMT += st.MT;
+          totalD += st.D;
+          totalPayroll += st.payroll;
+          if (st.alertTooManyDoubles) {
+            alerts.push(emp.name + ' tiene ' + st.MT + ' dobletes (MT)');
+          }
+          if (st.alertNoRest) {
+            alerts.push(emp.name + ' no tiene descanso (D) asignado');
+          }
+        });
+
+        var pendingRequests = state.requests.filter(function (r) { return r.status === 'Pendiente'; }).length;
+        return {
+          activeCount: activeEmployees.length,
+          totalM: totalM,
+          totalT: totalT,
+          totalMT: totalMT,
+          totalD: totalD,
+          totalShifts: totalM + totalT + totalMT,
+          totalPayroll: totalPayroll,
+          alerts: alerts,
+          pendingRequests: pendingRequests
+        };
+      }
+
+      // =========================================================================
+      // TOAST & MODAL
+      // =========================================================================
+      function showToast(msg, type) {
+        var container = document.getElementById('toast-container');
+        if (!container) return;
+        var el = document.createElement('div');
+        var bg = type === 'error' ? 'bg-red-600' : type === 'warning' ? 'bg-amber-600' : 'bg-slate-900';
+        var icon = type === 'error' ? '⚠️' : type === 'warning' ? '⚡' : '✅';
+        el.className = bg + ' text-white pointer-events-auto px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2.5 animate-fade-in';
+        el.innerHTML = '<span>' + icon + '</span><span class="flex-1">' + escapeHtml(msg) + '</span>';
+        container.appendChild(el);
+        setTimeout(function () {
+          el.style.opacity = '0';
+          el.style.transition = 'opacity 0.2s ease';
+          setTimeout(function () {
+            if (el.parentNode) el.parentNode.removeChild(el);
+          }, 220);
+        }, 2800);
+      }
+
+      function openModal(html) {
+        var backdrop = document.getElementById('modal-backdrop');
+        var content = document.getElementById('modal-content');
+        if (!backdrop || !content) return;
+        content.innerHTML = html;
+        backdrop.classList.remove('hidden');
+        backdrop.onclick = function (e) {
+          if (e.target === backdrop) closeModal();
+        };
+      }
+
+      function closeModal() {
+        var backdrop = document.getElementById('modal-backdrop');
+        if (backdrop) backdrop.classList.add('hidden');
+      }
+
+      // =========================================================================
+      // RENDER NAVIGATION & VIEWS
+      // =========================================================================
+      function renderNavigation() {
+        var brandEl = document.getElementById('header-brand-name');
+        if (brandEl) brandEl.textContent = state.settings.businessName || 'Taquería El Muñeco';
+
+        var pending = state.requests.filter(function (r) { return r.status === 'Pendiente'; }).length;
+
+        var dNav = document.getElementById('desktop-nav');
+        if (dNav) {
+          dNav.innerHTML = TABS.map(function (tab) {
+            var active = state.activeTab === tab.id;
+            return '<button type="button" onclick="window.__app.setTab(\'' + tab.id + '\')" class="relative px-3.5 py-2 rounded-xl text-sm font-semibold flex items-center gap-2 transition cursor-pointer ' +
+              (active ? 'bg-orange-50 text-orange-700 border border-orange-200' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-transparent') + '">' +
+              tab.icon + '<span>' + tab.label + '</span>' +
+              (tab.id === 'solicitudes' && pending > 0 ? '<span class="ml-0.5 px-1.5 py-0.5 text-[10px] font-bold bg-orange-600 text-white rounded-full leading-none">' + pending + '</span>' : '') +
+              '</button>';
+          }).join('');
+        }
+
+        var mNav = document.getElementById('mobile-nav');
+        if (mNav) {
+          mNav.innerHTML = TABS.map(function (tab) {
+            var active = state.activeTab === tab.id;
+            return '<button type="button" onclick="window.__app.setTab(\'' + tab.id + '\')" class="relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition cursor-pointer ' +
+              (active ? 'text-orange-600' : 'text-slate-500') + '">' +
+              tab.icon + '<span class="truncate max-w-full px-0.5">' + tab.label + '</span>' +
+              (tab.id === 'solicitudes' && pending > 0 ? '<span class="absolute top-1.5 right-2.5 w-4 h-4 flex items-center justify-center text-[9px] font-bold bg-orange-600 text-white rounded-full">' + pending + '</span>' : '') +
+              '</button>';
+          }).join('');
+        }
+      }
+
+      function renderTurnosView() {
+        var s = getWeeklySummary();
+        var weekDays = getWeekDays(state.weekStartDate);
+        var rangeText = formatWeekRange(state.weekStartDate);
+        var activeEmployees = state.employees.filter(function (e) { return e.active !== false; });
+
+        var alertsHtml = '';
+        if (s.alerts.length > 0) {
+          alertsHtml = '<div class="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 sm:p-4 flex items-start gap-3">' +
+            '<span class="text-xl leading-none mt-0.5">⚠️</span>' +
+            '<div class="text-xs sm:text-sm text-amber-950">' +
+            '<p class="font-bold">Revisión sugerida de carga de turnos:</p>' +
+            '<ul class="list-disc list-inside mt-1 space-y-0.5">' +
+            s.alerts.map(function (a) { return '<li>' + escapeHtml(a) + '</li>'; }).join('') +
+            '</ul></div></div>';
+        }
+
+        var gridHtml = '';
+        if (activeEmployees.length === 0) {
+          gridHtml = '<div class="bg-white rounded-2xl border-2 border-dashed border-slate-300 p-10 text-center">' +
+            '<div class="text-4xl mb-3">👨‍🍳</div>' +
+            '<h3 class="text-lg font-bold text-slate-800">No hay empleados activos</h3>' +
+            '<p class="text-sm text-slate-500 mt-1 mb-5">Agrega a tu primer empleado para comenzar a asignar turnos.</p>' +
+            '<button type="button" onclick="window.__app.openEmployeeModal()" class="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold cursor-pointer">+ Agregar empleado</button>' +
+            '</div>';
+        } else {
+          var headerCols = weekDays.map(function (d) {
+            return '<th class="py-2.5 px-1.5 text-center leading-tight">' +
+              '<span class="block text-slate-600">' + d.shortDay + '</span>' +
+              '<span class="block text-[11px] font-extrabold text-orange-600">' + d.dateLabel + '</span>' +
+              '</th>';
+          }).join('');
+
+          var rowsHtml = activeEmployees.map(function (emp) {
+            var st = getEmployeeStats(emp);
+            var empShifts = state.shifts[emp.id] || {};
+            var cells = weekDays.map(function (d) {
+              var code = empShifts[d.key] || '';
+              var sty = SHIFT_STYLES[code] || SHIFT_STYLES[''];
+              return '<td class="py-2 px-1 text-center">' +
+                '<button type="button" onclick="window.__app.cycleShift(\'' + emp.id + '\',\'' + d.key + '\')" ' +
+                'title="' + escapeHtml(emp.name) + ' · ' + d.fullLabel + ': ' + sty.name + '" ' +
+                'class="shift-cell w-11 h-11 sm:w-12 sm:h-12 rounded-xl border-2 font-extrabold text-sm cursor-pointer ' +
+                sty.bg + ' ' + sty.text + ' ' + sty.border + '">' + sty.label + '</button></td>';
+            }).join('');
+
+            var badges = '';
+            if (st.alertTooManyDoubles || st.alertNoRest) {
+              badges = '<div class="flex flex-wrap gap-1 mt-1">' +
+                (st.alertTooManyDoubles ? '<span class="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 border border-orange-300 text-[10px] font-bold">⚠️ ' + st.MT + ' MT</span>' : '') +
+                (st.alertNoRest ? '<span class="px-1.5 py-0.5 rounded bg-red-100 text-red-700 border border-red-300 text-[10px] font-bold">⚠️ Sin D</span>' : '') +
+                '</div>';
+            }
+
+            return '<tr class="hover:bg-slate-50/80 transition">' +
+              '<td class="py-3 px-4 align-middle">' +
+              '<div class="font-bold text-slate-900 text-sm">' + escapeHtml(emp.name) + '</div>' +
+              '<div class="text-xs text-slate-500">' + escapeHtml(emp.role) + ' · ' + formatMXN(emp.payPerShift) + '/turno</div>' +
+              badges + '</td>' +
+              cells +
+              '<td class="py-3 px-3 text-right font-bold text-slate-700 text-sm whitespace-nowrap">' + st.workedDays + '</td>' +
+              '<td class="py-3 px-4 text-right font-extrabold text-slate-900 text-sm whitespace-nowrap">' + formatMXN(st.payroll) + '</td>' +
+              '</tr>';
+          }).join('');
+
+          gridHtml = '<div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">' +
+            '<div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">' +
+            '<span class="text-sm font-bold text-slate-800">📅 ' + escapeHtml(rangeText) + '</span>' +
+            '<span class="text-xs text-slate-500 hidden sm:inline">Toca un recuadro para ciclar el turno</span>' +
+            '</div>' +
+            '<div class="overflow-x-auto">' +
+            '<table class="w-full min-w-[680px] text-left border-collapse">' +
+            '<thead><tr class="border-b border-slate-200 bg-slate-50/60 text-xs font-bold uppercase tracking-wider">' +
+            '<th class="py-3 px-4 w-52 text-slate-500">Empleado</th>' +
+            headerCols +
+            '<th class="py-3 px-3 text-right text-slate-500">Días</th>' +
+            '<th class="py-3 px-4 text-right text-slate-500">Nómina</th>' +
+            '</tr></thead>' +
+            '<tbody class="divide-y divide-slate-100">' + rowsHtml + '</tbody>' +
+            '</table></div></div>';
+        }
+
+        return '<div class="space-y-4 sm:space-y-5">' +
+          '<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">' +
+            '<div>' +
+              '<h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Turnos de la semana</h2>' +
+              '<p class="text-sm text-slate-500">Toca un día para cambiar: <strong class="text-sky-700">M</strong> → <strong class="text-amber-700">T</strong> → <strong class="text-orange-700">MT</strong> → <strong class="text-slate-600">D</strong> → vacío</p>' +
+            '</div>' +
+            '<div class="flex flex-wrap items-center gap-2">' +
+              '<div class="flex items-center gap-1 bg-white border border-slate-300 rounded-xl px-2 py-1.5 shadow-xs">' +
+                '<button type="button" onclick="window.__app.shiftWeek(-7)" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-700 font-bold flex items-center justify-center cursor-pointer" title="Semana anterior">◀</button>' +
+                '<input type="date" value="' + escapeHtml(state.weekStartDate) + '" onchange="window.__app.setWeekStart(this.value)" aria-label="Inicio de semana" class="text-sm font-semibold text-slate-800 bg-transparent outline-none cursor-pointer px-1" />' +
+                '<button type="button" onclick="window.__app.shiftWeek(7)" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-700 font-bold flex items-center justify-center cursor-pointer" title="Semana siguiente">▶</button>' +
+              '</div>' +
+              '<button type="button" onclick="window.__app.openEmployeeModal()" class="px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold shadow-xs cursor-pointer">+ Agregar</button>' +
+              '<button type="button" onclick="window.__app.openNewWeekModal()" class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold shadow-xs cursor-pointer">Nueva semana</button>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">' +
+            '<div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-xs"><p class="text-xs font-semibold text-slate-500">Turnos</p><p class="text-2xl font-extrabold text-slate-900 mt-1">' + s.totalShifts + '</p></div>' +
+            '<div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-xs"><p class="text-xs font-semibold text-slate-500">Nómina</p><p class="text-lg sm:text-xl font-extrabold text-orange-600 mt-1 truncate">' + formatMXN(s.totalPayroll) + '</p></div>' +
+            '<div class="bg-sky-50 rounded-2xl p-3.5 border border-sky-200"><p class="text-xs font-bold text-sky-700">M · Mañana</p><p class="text-2xl font-extrabold text-sky-900 mt-1">' + s.totalM + '</p></div>' +
+            '<div class="bg-amber-50 rounded-2xl p-3.5 border border-amber-200"><p class="text-xs font-bold text-amber-700">T · Tarde</p><p class="text-2xl font-extrabold text-amber-900 mt-1">' + s.totalT + '</p></div>' +
+            '<div class="bg-orange-100 rounded-2xl p-3.5 border border-orange-300"><p class="text-xs font-bold text-orange-800">MT · Doblete</p><p class="text-2xl font-extrabold text-orange-950 mt-1">' + s.totalMT + '</p></div>' +
+            '<div class="bg-slate-100 rounded-2xl p-3.5 border border-slate-300"><p class="text-xs font-bold text-slate-600">D · Descanso</p><p class="text-2xl font-extrabold text-slate-800 mt-1">' + s.totalD + '</p></div>' +
+          '</div>' +
+
+          alertsHtml +
+
+          '<div class="flex flex-wrap items-center gap-2 bg-white p-3 rounded-2xl border border-slate-200 shadow-xs">' +
+            '<span class="text-xs font-bold text-slate-400 uppercase tracking-wider px-1.5">Acciones:</span>' +
+            '<button type="button" onclick="window.__app.copyWhatsApp()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center gap-1.5 cursor-pointer"><span>📲</span> Copiar para WhatsApp</button>' +
+            '<button type="button" onclick="window.__app.exportCSV()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-sm font-bold flex items-center gap-1.5 cursor-pointer"><span>📊</span> Exportar CSV / Excel</button>' +
+            '<button type="button" onclick="window.__app.exportJSON()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-sm font-bold flex items-center gap-1.5 cursor-pointer"><span>💾</span> Respaldo JSON</button>' +
+            '<button type="button" onclick="window.__app.triggerImportJSON()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-sm font-bold flex items-center gap-1.5 cursor-pointer"><span>📂</span> Importar JSON</button>' +
+          '</div>' +
+
+          gridHtml +
+        '</div>';
+      }
+
+      function renderPanelView() {
+        var s = getWeeklySummary();
+        return '<div class="space-y-5">' +
+          '<div>' +
+            '<h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Panel de resumen</h2>' +
+            '<p class="text-sm text-slate-500">Vista rápida de ' + escapeHtml(state.settings.businessName) + ' · Semana ' + escapeHtml(formatWeekRange(state.weekStartDate)) + '</p>' +
+          '</div>' +
+          '<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">' +
+            '<div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs"><p class="text-xs font-bold text-slate-500">Empleados activos</p><p class="text-3xl font-extrabold text-slate-900 mt-1">' + s.activeCount + '</p></div>' +
+            '<div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs"><p class="text-xs font-bold text-slate-500">Nómina semana actual</p><p class="text-2xl sm:text-3xl font-extrabold text-orange-600 mt-1 truncate">' + formatMXN(s.totalPayroll) + '</p></div>' +
+            '<div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs"><p class="text-xs font-bold text-slate-500">Semanas en historial</p><p class="text-3xl font-extrabold text-slate-900 mt-1">' + state.history.length + '</p></div>' +
+            '<div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs"><p class="text-xs font-bold text-slate-500">Solicitudes pendientes</p><p class="text-3xl font-extrabold text-amber-600 mt-1">' + s.pendingRequests + '</p></div>' +
+          '</div>' +
+          '<div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">' +
+            '<h3 class="text-base font-bold text-slate-900 mb-3">Distribución de turnos esta semana</h3>' +
+            '<div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">' +
+              '<div class="bg-sky-50 border border-sky-200 rounded-xl p-3"><p class="text-xs font-bold text-sky-700">Mañana (M)</p><p class="text-2xl font-extrabold text-sky-900">' + s.totalM + '</p></div>' +
+              '<div class="bg-amber-50 border border-amber-200 rounded-xl p-3"><p class="text-xs font-bold text-amber-700">Tarde (T)</p><p class="text-2xl font-extrabold text-amber-900">' + s.totalT + '</p></div>' +
+              '<div class="bg-orange-100 border border-orange-300 rounded-xl p-3"><p class="text-xs font-bold text-orange-800">Doblete (MT)</p><p class="text-2xl font-extrabold text-orange-950">' + s.totalMT + '</p></div>' +
+              '<div class="bg-slate-100 border border-slate-300 rounded-xl p-3"><p class="text-xs font-bold text-slate-600">Descanso (D)</p><p class="text-2xl font-extrabold text-slate-800">' + s.totalD + '</p></div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      }
+
+      function renderHistorialView() {
+        var listHtml = '';
+        if (state.history.length === 0) {
+          listHtml = '<div class="bg-white rounded-2xl border-2 border-dashed border-slate-300 p-10 text-center">' +
+            '<div class="text-4xl mb-2">🗂️</div>' +
+            '<p class="text-sm font-semibold text-slate-700">Aún no hay semanas archivadas.</p>' +
+            '<p class="text-xs text-slate-500 mt-1">Usa el botón "Nueva semana" en Turnos para archivar la semana actual.</p>' +
+            '</div>';
+        } else {
+          listHtml = '<div class="grid grid-cols-1 md:grid-cols-2 gap-4">' +
+            state.history.map(function (item) {
+              var counts = item.counts || { M: 0, T: 0, MT: 0, D: 0 };
+              return '<div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-4">' +
+                '<div class="flex items-start justify-between gap-3">' +
+                  '<div>' +
+                    '<h3 class="text-base font-extrabold text-slate-900">📅 ' + escapeHtml(item.weekRange || 'Semana archivada') + '</h3>' +
+                    '<p class="text-xs text-slate-500 mt-0.5">' + (item.employeeCount || 0) + ' empleados · ' + (item.totalShifts || 0) + ' turnos</p>' +
+                  '</div>' +
+                  '<div class="text-right">' +
+                    '<span class="text-xs font-semibold text-slate-400 block">Nómina</span>' +
+                    '<span class="text-base font-extrabold text-orange-600">' + formatMXN(item.totalPayroll) + '</span>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="grid grid-cols-4 gap-2 text-center pt-2 border-t border-slate-100">' +
+                  '<div><p class="text-[10px] font-bold text-sky-600">M</p><p class="text-sm font-extrabold text-sky-900">' + (counts.M || 0) + '</p></div>' +
+                  '<div><p class="text-[10px] font-bold text-amber-600">T</p><p class="text-sm font-extrabold text-amber-900">' + (counts.T || 0) + '</p></div>' +
+                  '<div><p class="text-[10px] font-bold text-orange-600">MT</p><p class="text-sm font-extrabold text-orange-900">' + (counts.MT || 0) + '</p></div>' +
+                  '<div><p class="text-[10px] font-bold text-slate-500">D</p><p class="text-sm font-extrabold text-slate-700">' + (counts.D || 0) + '</p></div>' +
+                '</div>' +
+                '<div class="flex items-center gap-2 pt-3 border-t border-slate-100">' +
+                  '<button type="button" onclick="window.__app.openRestoreModal(\'' + item.id + '\')" class="flex-1 py-2.5 px-3 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">↩️ Regresar a Turnos</button>' +
+                  '<button type="button" onclick="window.__app.openDeleteHistoryModal(\'' + item.id + '\')" class="py-2.5 px-3.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer">🗑️ Eliminar</button>' +
+                '</div>' +
+              '</div>';
+            }).join('') +
+            '</div>';
+        }
+
+        return '<div class="space-y-5">' +
+          '<div>' +
+            '<h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Historial de semanas</h2>' +
+            '<p class="text-sm text-slate-500">Consulta semanas anteriores, regrésalas a Turnos para editarlas o elimínalas.</p>' +
+          '</div>' +
+          listHtml +
+        '</div>';
+      }
+
+      function renderEquipoView() {
+        var cards = state.employees.map(function (emp) {
+          var isActive = emp.active !== false;
+          return '<div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs flex flex-col justify-between gap-4 ' + (isActive ? '' : 'opacity-65') + '">' +
+            '<div class="flex items-start gap-3">' +
+              '<div class="w-11 h-11 rounded-xl bg-orange-100 text-orange-700 font-extrabold flex items-center justify-center text-lg shrink-0">' + escapeHtml((emp.name || '?').charAt(0).toUpperCase()) + '</div>' +
+              '<div class="min-w-0 flex-1">' +
+                '<div class="flex items-center gap-2">' +
+                  '<h3 class="text-base font-extrabold text-slate-900 truncate">' + escapeHtml(emp.name) + '</h3>' +
+                  '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold ' + (isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600') + '">' + (isActive ? 'Activo' : 'Inactivo') + '</span>' +
+                '</div>' +
+                '<p class="text-xs font-semibold text-slate-500 mt-0.5">' + escapeHtml(emp.role) + '</p>' +
+              '</div>' +
+            '</div>' +
+            '<div class="bg-slate-50 rounded-xl p-3 border border-slate-100 flex items-center justify-between">' +
+              '<span class="text-xs font-semibold text-slate-500">Pago por turno</span>' +
+              '<span class="text-sm font-extrabold text-slate-900">' + formatMXN(emp.payPerShift) + '</span>' +
+            '</div>' +
+            '<div class="flex items-center gap-2 pt-2 border-t border-slate-100">' +
+              '<button type="button" onclick="window.__app.openEmployeeModal(\'' + emp.id + '\')" class="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer">Editar</button>' +
+              '<button type="button" onclick="window.__app.deleteEmployee(\'' + emp.id + '\')" class="px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer">Eliminar</button>' +
+            '</div>' +
+          '</div>';
+        }).join('');
+
+        return '<div class="space-y-5">' +
+          '<div class="flex flex-wrap items-center justify-between gap-3">' +
+            '<div>' +
+              '<h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Equipo de trabajo</h2>' +
+              '<p class="text-sm text-slate-500">Administra nombres, puestos, pago por turno y estatus.</p>' +
+            '</div>' +
+            '<button type="button" onclick="window.__app.openEmployeeModal()" class="px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold shadow-xs cursor-pointer">+ Agregar empleado</button>' +
+          '</div>' +
+          '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">' + cards + '</div>' +
+        '</div>';
+      }
+
+      function renderSolicitudesView() {
+        var list = '';
+        if (state.requests.length === 0) {
+          list = '<div class="bg-white rounded-2xl border-2 border-dashed border-slate-300 p-10 text-center">' +
+            '<div class="text-4xl mb-2">📝</div>' +
+            '<p class="text-sm font-semibold text-slate-600">No hay solicitudes registradas.</p></div>';
+        } else {
+          list = '<div class="space-y-3">' + state.requests.map(function (req) {
+            var badge = req.status === 'Aprobada' ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+              : req.status === 'Rechazada' ? 'bg-red-100 text-red-700 border-red-200'
+              : 'bg-amber-100 text-amber-800 border-amber-200';
+            return '<div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">' +
+              '<div class="space-y-1">' +
+                '<div class="flex flex-wrap items-center gap-2">' +
+                  '<span class="font-extrabold text-slate-900">' + escapeHtml(req.employeeName) + '</span>' +
+                  '<span class="text-xs text-slate-400">·</span>' +
+                  '<span class="text-xs font-bold text-slate-600">' + escapeHtml(req.day) + '</span>' +
+                  '<span class="px-2 py-0.5 rounded-md border text-[11px] font-bold ' + badge + '">' + escapeHtml(req.status) + '</span>' +
+                '</div>' +
+                '<p class="text-sm text-slate-600">' + escapeHtml(req.reason) + '</p>' +
+              '</div>' +
+              '<div class="flex items-center gap-2 shrink-0">' +
+                (req.status === 'Pendiente'
+                  ? '<button type="button" onclick="window.__app.setRequestStatus(\'' + req.id + '\',\'Aprobada\')" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer">Aprobar</button>' +
+                    '<button type="button" onclick="window.__app.setRequestStatus(\'' + req.id + '\',\'Rechazada\')" class="px-3 py-2 rounded-xl bg-red-100 hover:bg-red-200 text-red-700 text-xs font-bold cursor-pointer">Rechazar</button>'
+                  : '<button type="button" onclick="window.__app.setRequestStatus(\'' + req.id + '\',\'Pendiente\')" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">Reabrir</button>') +
+                '<button type="button" onclick="window.__app.deleteRequest(\'' + req.id + '\')" class="px-2.5 py-2 rounded-xl text-slate-400 hover:text-red-600 text-sm font-bold cursor-pointer" title="Eliminar">✕</button>' +
+              '</div>' +
+            '</div>';
+          }).join('') + '</div>';
+        }
+
+        return '<div class="space-y-5">' +
+          '<div class="flex flex-wrap items-center justify-between gap-3">' +
+            '<div>' +
+              '<h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Solicitudes</h2>' +
+              '<p class="text-sm text-slate-500">Gestiona cambios de turno y permisos del personal.</p>' +
+            '</div>' +
+            '<button type="button" onclick="window.__app.openRequestModal()" class="px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold shadow-xs cursor-pointer">+ Nueva solicitud</button>' +
+          '</div>' +
+          list +
+        '</div>';
+      }
+
+      function renderAjustesView() {
+        return '<div class="space-y-5 max-w-2xl">' +
+          '<div>' +
+            '<h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Ajustes</h2>' +
+            '<p class="text-sm text-slate-500">Configuración general de ' + escapeHtml(state.settings.businessName) + '.</p>' +
+          '</div>' +
+          '<form onsubmit="window.__app.saveSettings(event)" class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-4">' +
+            '<div>' +
+              '<label class="block text-xs font-bold text-slate-600 mb-1">Nombre de la taquería</label>' +
+              '<input id="setting-name" type="text" required value="' + escapeHtml(state.settings.businessName) + '" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-orange-500 outline-none text-sm font-medium" />' +
+            '</div>' +
+            '<div class="grid grid-cols-3 gap-3">' +
+              '<div><label class="block text-xs font-bold text-sky-700 mb-1">Mult. M</label><input id="setting-pay-m" type="number" step="0.5" min="0.5" required value="' + state.settings.payM + '" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-medium" /></div>' +
+              '<div><label class="block text-xs font-bold text-amber-700 mb-1">Mult. T</label><input id="setting-pay-t" type="number" step="0.5" min="0.5" required value="' + state.settings.payT + '" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-medium" /></div>' +
+              '<div><label class="block text-xs font-bold text-orange-700 mb-1">Mult. MT</label><input id="setting-pay-mt" type="number" step="0.5" min="0.5" required value="' + state.settings.payMT + '" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-medium" /></div>' +
+            '</div>' +
+            '<div>' +
+              '<label class="block text-xs font-bold text-slate-600 mb-1">Nota de cálculo de nómina</label>' +
+              '<textarea id="setting-note" rows="2" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium">' + escapeHtml(state.settings.payrollNote) + '</textarea>' +
+            '</div>' +
+            '<button type="submit" class="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold cursor-pointer">Guardar ajustes</button>' +
+          '</form>' +
+          '<div class="bg-red-50 rounded-2xl p-5 border border-red-200 space-y-3">' +
+            '<h3 class="text-base font-bold text-red-900">Datos de demostración</h3>' +
+            '<p class="text-xs text-red-800">Si deseas reiniciar los 4 empleados de prueba (Juan, María, Luis y Ana) y la semana de ejemplo.</p>' +
+            '<button type="button" onclick="window.__app.resetDemo()" class="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-bold cursor-pointer">Reiniciar datos de prueba</button>' +
+          '</div>' +
+        '</div>';
+      }
+
+      function render() {
+        renderNavigation();
+        var content = document.getElementById('app-content');
+        if (!content) return;
+        if (state.activeTab === 'panel') content.innerHTML = renderPanelView();
+        else if (state.activeTab === 'historial') content.innerHTML = renderHistorialView();
+        else if (state.activeTab === 'equipo') content.innerHTML = renderEquipoView();
+        else if (state.activeTab === 'solicitudes') content.innerHTML = renderSolicitudesView();
+        else if (state.activeTab === 'ajustes') content.innerHTML = renderAjustesView();
+        else content.innerHTML = renderTurnosView();
+      }
+
+      // =========================================================================
+      // ACTIONS (EXPOSED ON window.__app)
+      // =========================================================================
+      window.__app = {
+        setTab: function (tabId) {
+          state.activeTab = tabId;
+          saveState();
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        },
+
+        setWeekStart: function (iso) {
+          if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+          state.weekStartDate = iso;
+          saveState();
+          render();
+        },
+
+        shiftWeek: function (deltaDays) {
+          var dt = parseIsoDate(state.weekStartDate);
+          dt.setDate(dt.getDate() + deltaDays);
+          state.weekStartDate = toIsoDate(dt);
+          saveState();
+          render();
+        },
+
+        cycleShift: function (empId, dayKey) {
+          if (!state.shifts[empId]) state.shifts[empId] = {};
+          var current = state.shifts[empId][dayKey] || '';
+          var idx = SHIFT_CYCLE.indexOf(current);
+          var next = SHIFT_CYCLE[(idx + 1) % SHIFT_CYCLE.length];
+          state.shifts[empId][dayKey] = next;
+          saveState();
+          render();
+        },
+
+        openEmployeeModal: function (empId) {
+          var emp = empId ? state.employees.find(function (e) { return e.id === empId; }) : null;
+          var roleOptions = ROLES.map(function (r) {
+            return '<option value="' + r + '"' + (emp && emp.role === r ? ' selected' : '') + '>' + r + '</option>';
+          }).join('');
+          openModal(
+            '<form onsubmit="window.__app.saveEmployee(event,\'' + (emp ? emp.id : '') + '\')" class="p-6 space-y-4">' +
+              '<div class="flex items-center justify-between">' +
+                '<h3 class="text-lg font-extrabold text-slate-900">' + (emp ? 'Editar empleado' : 'Agregar empleado') + '</h3>' +
+                '<button type="button" onclick="window.__app.closeModal()" class="text-slate-400 hover:text-slate-700 text-xl cursor-pointer">✕</button>' +
+              '</div>' +
+              '<div><label class="block text-xs font-bold text-slate-600 mb-1">Nombre</label>' +
+                '<input id="emp-name" type="text" required placeholder="Ej. Carlos" value="' + (emp ? escapeHtml(emp.name) : '') + '" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium outline-none focus:border-orange-500" /></div>' +
+              '<div><label class="block text-xs font-bold text-slate-600 mb-1">Puesto</label>' +
+                '<select id="emp-role" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium bg-white outline-none">' + roleOptions + '</select></div>' +
+              '<div><label class="block text-xs font-bold text-slate-600 mb-1">Pago por turno ($ MXN)</label>' +
+                '<input id="emp-pay" type="number" min="0" step="10" required value="' + (emp ? emp.payPerShift : 300) + '" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium outline-none" /></div>' +
+              '<label class="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">' +
+                '<input id="emp-active" type="checkbox" ' + (!emp || emp.active !== false ? 'checked' : '') + ' class="w-4 h-4 accent-orange-600" /> Empleado activo</label>' +
+              '<div class="flex justify-end gap-2 pt-2">' +
+                '<button type="button" onclick="window.__app.closeModal()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold cursor-pointer">Cancelar</button>' +
+                '<button type="submit" class="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold cursor-pointer">Guardar</button>' +
+              '</div>' +
+            '</form>'
+          );
+        },
+
+        saveEmployee: function (e, empId) {
+          e.preventDefault();
+          var nameEl = document.getElementById('emp-name');
+          var roleEl = document.getElementById('emp-role');
+          var payEl = document.getElementById('emp-pay');
+          var activeEl = document.getElementById('emp-active');
+          if (!nameEl || !roleEl || !payEl) return;
+
+          var name = nameEl.value.trim();
+          var role = roleEl.value;
+          var payPerShift = Number(payEl.value) || 0;
+          var active = activeEl ? activeEl.checked : true;
+
+          if (empId) {
+            var idx = state.employees.findIndex(function (x) { return x.id === empId; });
+            if (idx !== -1) state.employees[idx] = { id: empId, name: name, role: role, payPerShift: payPerShift, active: active };
+            showToast('Empleado actualizado');
+          } else {
+            var id = generateId('emp');
+            state.employees.push({ id: id, name: name, role: role, payPerShift: payPerShift, active: active });
+            state.shifts[id] = {};
+            showToast(name + ' agregado al equipo');
+          }
+          saveState();
+          closeModal();
+          render();
+        },
+
+        deleteEmployee: function (empId) {
+          var emp = state.employees.find(function (e) { return e.id === empId; });
+          if (!emp) return;
+          state.employees = state.employees.filter(function (e) { return e.id !== empId; });
+          delete state.shifts[empId];
+          saveState();
+          render();
+          showToast(emp.name + ' eliminado', 'warning');
+        },
+
+        openNewWeekModal: function () {
+          openModal(
+            '<div class="p-6 space-y-4">' +
+              '<div class="flex items-center justify-between">' +
+                '<h3 class="text-lg font-extrabold text-slate-900">Nueva semana</h3>' +
+                '<button type="button" onclick="window.__app.closeModal()" class="text-slate-400 hover:text-slate-700 text-xl cursor-pointer">✕</button>' +
+              '</div>' +
+              '<p class="text-sm text-slate-600">Se archivará la semana <strong>' + escapeHtml(formatWeekRange(state.weekStartDate)) + '</strong> en Historial y se avanzará 7 días. ¿Cómo deseas iniciar?</p>' +
+              '<div class="flex flex-col gap-2 pt-2">' +
+                '<button type="button" onclick="window.__app.archiveAndNewWeek(true)" class="w-full py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold cursor-pointer">📋 Duplicar turnos actuales</button>' +
+                '<button type="button" onclick="window.__app.archiveAndNewWeek(false)" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold cursor-pointer">✨ Empezar en blanco</button>' +
+                '<button type="button" onclick="window.__app.closeModal()" class="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold cursor-pointer">Cancelar</button>' +
+              '</div>' +
+            '</div>'
+          );
+        },
+
+        archiveAndNewWeek: function (duplicate) {
+          var s = getWeeklySummary();
+          state.history.unshift({
+            id: generateId('hist'),
+            weekStartDate: state.weekStartDate,
+            weekRange: formatWeekRange(state.weekStartDate),
+            archivedAt: new Date().toISOString(),
+            totalShifts: s.totalShifts,
+            totalPayroll: s.totalPayroll,
+            counts: { M: s.totalM, T: s.totalT, MT: s.totalMT, D: s.totalD },
+            employeeCount: s.activeCount,
+            shifts: JSON.parse(JSON.stringify(state.shifts || {}))
+          });
+
+          var next = parseIsoDate(state.weekStartDate);
+          next.setDate(next.getDate() + 7);
+          state.weekStartDate = toIsoDate(next);
+          if (!duplicate) state.shifts = {};
+          saveState();
+          closeModal();
+          render();
+          showToast('Semana archivada en Historial');
+        },
+
+        openRestoreModal: function (histId) {
+          var item = state.history.find(function (h) { return h.id === histId; });
+          if (!item) return;
+          openModal(
+            '<div class="p-6 space-y-4">' +
+              '<div class="flex items-center justify-between">' +
+                '<h3 class="text-lg font-extrabold text-slate-900">Regresar a Turnos</h3>' +
+                '<button type="button" onclick="window.__app.closeModal()" class="text-slate-400 hover:text-slate-700 text-xl cursor-pointer">✕</button>' +
+              '</div>' +
+              '<p class="text-sm text-slate-600">¿Deseas restaurar <strong>' + escapeHtml(item.weekRange) + '</strong> para editarla en Turnos?</p>' +
+              '<div class="flex flex-col gap-2 pt-2">' +
+                '<button type="button" onclick="window.__app.restoreWeek(\'' + item.id + '\',true)" class="w-full py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold cursor-pointer">↩️ Guardar actual en historial y regresar esta</button>' +
+                '<button type="button" onclick="window.__app.restoreWeek(\'' + item.id + '\',false)" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold cursor-pointer">Reemplazar sin guardar la actual</button>' +
+                '<button type="button" onclick="window.__app.closeModal()" class="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold cursor-pointer">Cancelar</button>' +
+              '</div>' +
+            '</div>'
+          );
+        },
+
+        restoreWeek: function (histId, archiveCurrent) {
+          var item = state.history.find(function (h) { return h.id === histId; });
+          if (!item) return;
+          if (archiveCurrent) {
+            var s = getWeeklySummary();
+            state.history.push({
+              id: generateId('hist'),
+              weekStartDate: state.weekStartDate,
+              weekRange: formatWeekRange(state.weekStartDate),
+              archivedAt: new Date().toISOString(),
+              totalShifts: s.totalShifts,
+              totalPayroll: s.totalPayroll,
+              counts: { M: s.totalM, T: s.totalT, MT: s.totalMT, D: s.totalD },
+              employeeCount: s.activeCount,
+              shifts: JSON.parse(JSON.stringify(state.shifts || {}))
+            });
+          }
+          state.history = state.history.filter(function (h) { return h.id !== histId; });
+          if (item.weekStartDate) state.weekStartDate = item.weekStartDate;
+          state.shifts = item.shifts ? JSON.parse(JSON.stringify(item.shifts)) : {};
+          state.activeTab = 'turnos';
+          saveState();
+          closeModal();
+          render();
+          showToast('Semana regresada a Turnos');
+        },
+
+        openDeleteHistoryModal: function (histId) {
+          var item = state.history.find(function (h) { return h.id === histId; });
+          if (!item) return;
+          openModal(
+            '<div class="p-6 space-y-4">' +
+              '<div class="flex items-center justify-between">' +
+                '<h3 class="text-lg font-extrabold text-red-700">Eliminar semana</h3>' +
+                '<button type="button" onclick="window.__app.closeModal()" class="text-slate-400 hover:text-slate-700 text-xl cursor-pointer">✕</button>' +
+              '</div>' +
+              '<p class="text-sm text-slate-600">¿Eliminar permanentemente <strong>' + escapeHtml(item.weekRange) + '</strong>? Esta acción no se puede deshacer.</p>' +
+              '<div class="flex justify-end gap-2 pt-2">' +
+                '<button type="button" onclick="window.__app.closeModal()" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold cursor-pointer">Cancelar</button>' +
+                '<button type="button" onclick="window.__app.confirmDeleteHistory(\'' + item.id + '\')" class="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold cursor-pointer">Sí, eliminar</button>' +
+              '</div>' +
+            '</div>'
+          );
+        },
+
+        confirmDeleteHistory: function (histId) {
+          state.history = state.history.filter(function (h) { return h.id !== histId; });
+          saveState();
+          closeModal();
+          render();
+          showToast('Semana eliminada del historial', 'warning');
+        },
+
+        openRequestModal: function () {
+          if (state.employees.length === 0) {
+            showToast('Agrega un empleado primero.', 'warning');
+            return;
+          }
+          var opts = state.employees.map(function (e) {
+            return '<option value="' + e.id + '">' + escapeHtml(e.name) + ' (' + escapeHtml(e.role) + ')</option>';
+          }).join('');
+          var dayOpts = FULL_DAYS.map(function (d) {
+            return '<option value="' + d + '">' + d + '</option>';
+          }).join('');
+          openModal(
+            '<form onsubmit="window.__app.saveRequest(event)" class="p-6 space-y-4">' +
+              '<div class="flex items-center justify-between">' +
+                '<h3 class="text-lg font-extrabold text-slate-900">Nueva solicitud</h3>' +
+                '<button type="button" onclick="window.__app.closeModal()" class="text-slate-400 hover:text-slate-700 text-xl cursor-pointer">✕</button>' +
+              '</div>' +
+              '<div><label class="block text-xs font-bold text-slate-600 mb-1">Empleado</label>' +
+                '<select id="req-emp" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium bg-white">' + opts + '</select></div>' +
+              '<div><label class="block text-xs font-bold text-slate-600 mb-1">Día</label>' +
+                '<select id="req-day" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium bg-white">' + dayOpts + '</select></div>' +
+              '<div><label class="block text-xs font-bold text-slate-600 mb-1">Motivo</label>' +
+                '<textarea id="req-reason" required rows="3" placeholder="Ej. Pide permiso por trámite personal" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-medium outline-none focus:border-orange-500"></textarea></div>' +
+              '<div class="flex justify-end gap-2 pt-2">' +
+                '<button type="button" onclick="window.__app.closeModal()" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold cursor-pointer">Cancelar</button>' +
+                '<button type="submit" class="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold cursor-pointer">Registrar</button>' +
+              '</div>' +
+            '</form>'
+          );
+        },
+
+        saveRequest: function (e) {
+          e.preventDefault();
+          var empId = document.getElementById('req-emp').value;
+          var emp = state.employees.find(function (x) { return x.id === empId; });
+          var day = document.getElementById('req-day').value;
+          var reason = document.getElementById('req-reason').value.trim();
+          state.requests.unshift({
+            id: generateId('req'),
+            employeeId: empId,
+            employeeName: emp ? emp.name : 'Empleado',
+            day: day,
+            reason: reason,
+            status: 'Pendiente',
+            createdAt: new Date().toISOString()
+          });
+          saveState();
+          closeModal();
+          render();
+          showToast('Solicitud registrada');
+        },
+
+        setRequestStatus: function (reqId, status) {
+          var req = state.requests.find(function (r) { return r.id === reqId; });
+          if (req) req.status = status;
+          saveState();
+          render();
+          showToast('Solicitud: ' + status);
+        },
+
+        deleteRequest: function (reqId) {
+          state.requests = state.requests.filter(function (r) { return r.id !== reqId; });
+          saveState();
+          render();
+        },
+
+        saveSettings: function (e) {
+          e.preventDefault();
+          state.settings.businessName = (document.getElementById('setting-name').value || '').trim() || 'Taquería El Muñeco';
+          state.settings.payM = Number(document.getElementById('setting-pay-m').value) || 1;
+          state.settings.payT = Number(document.getElementById('setting-pay-t').value) || 1;
+          state.settings.payMT = Number(document.getElementById('setting-pay-mt').value) || 2;
+          state.settings.payrollNote = (document.getElementById('setting-note').value || '').trim();
+          saveState();
+          render();
+          showToast('Ajustes guardados');
+        },
+
+        resetDemo: function () {
+          state = createSeedState();
+          saveState();
+          render();
+          showToast('Datos de prueba reiniciados');
+        },
+
+        copyWhatsApp: function () {
+          var weekDays = getWeekDays(state.weekStartDate);
+          var range = formatWeekRange(state.weekStartDate);
+          var pending = state.requests.filter(function (r) { return r.status === 'Pendiente'; }).length;
+          var lines = [
+            '🌮 *' + state.settings.businessName + '*',
+            '📅 *Turnos:* ' + range,
+            '━━━━━━━━━━━━━━'
+          ];
+          state.employees.filter(function (e) { return e.active !== false; }).forEach(function (emp) {
+            var st = getEmployeeStats(emp);
+            var empShifts = state.shifts[emp.id] || {};
+            var sched = weekDays.map(function (d) { return d.shortLabel + ': ' + (empShifts[d.key] || '-'); }).join(' | ');
+            lines.push('👤 *' + emp.name + '* (' + emp.role + ')');
+            lines.push('   ' + sched);
+            lines.push('   ✅ ' + st.workedDays + ' días' + (st.MT > 0 ? ' (' + st.MT + ' MT)' : ''));
+            lines.push('');
+          });
+          lines.push('━━━━━━━━━━━━━━');
+          lines.push('*M:* Mañana | *T:* Tarde | *MT:* Doblete | *D:* Descanso');
+          if (pending > 0) lines.push('⚠️ Hay ' + pending + ' solicitud(es) pendiente(s).');
+
+          var ta = document.createElement('textarea');
+          ta.value = lines.join('\n');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand('copy');
+            showToast('¡Copiado para WhatsApp!');
+          } catch (err) {
+            showToast('No se pudo copiar automáticamente.', 'error');
+          }
+          document.body.removeChild(ta);
+        },
+
+        exportCSV: function () {
+          var weekDays = getWeekDays(state.weekStartDate);
+          var headers = ['Empleado', 'Puesto'].concat(weekDays.map(function (d) { return d.fullLabel; }), ['Dias', 'Dobletes (MT)', 'Nomina (MXN)']);
+          var rows = state.employees.map(function (emp) {
+            var st = getEmployeeStats(emp);
+            var empShifts = state.shifts[emp.id] || {};
+            return [
+              '"' + String(emp.name).replace(/"/g, '""') + '"',
+              '"' + String(emp.role).replace(/"/g, '""') + '"'
+            ].concat(
+              weekDays.map(function (d) { return empShifts[d.key] || ''; }),
+              [st.workedDays, st.MT, st.payroll.toFixed(2)]
+            ).join(',');
+          });
+          var csv = '\uFEFF' + [headers.join(',')].concat(rows).join('\n');
+          var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = 'turnos_el_muneco_' + state.weekStartDate + '.csv';
+          a.click();
+          URL.revokeObjectURL(url);
+          showToast('CSV descargado');
+        },
+
+        exportJSON: function () {
+          var blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = 'respaldo_taqueria_el_muneco_' + state.weekStartDate + '.json';
+          a.click();
+          URL.revokeObjectURL(url);
+          showToast('Respaldo JSON descargado');
+        },
+
+        triggerImportJSON: function () {
+          var input = document.getElementById('json-import-input');
+          if (!input) return;
+          input.value = '';
+          input.onchange = function (e) {
+            var file = e.target.files && e.target.files[0];
+            if (!file) return;
+            var reader = new FileReader();
+            reader.onload = function (ev) {
+              try {
+                var parsed = JSON.parse(ev.target.result);
+                state = normalizeState(parsed);
+                saveState();
+                render();
+                showToast('Respaldo importado con éxito');
+              } catch (err) {
+                showToast('Archivo JSON inválido.', 'error');
+              }
+            };
+            reader.readAsText(file);
+          };
+          input.click();
+        },
+
+        closeModal: closeModal
+      };
+
+      // Boot app immediately and safely
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', render);
+      } else {
+        render();
+      }
+    })();
+  </script>
+</body>
+</html>
